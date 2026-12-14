@@ -27,6 +27,12 @@ RUN --mount=type=cache,target=/var/cache/apt \
         make \
         pkg-config \
         cmake \
+        # --- C/C++ build + test tooling: ninja (cmake -G Ninja), Catch2 v3
+        #     (headers + CMake package, find_package(Catch2 3)), clang-format.
+        # ---
+        ninja-build \
+        catch2 \
+        clang-format \
         protobuf-compiler \
         ca-certificates \
         curl \
@@ -80,6 +86,21 @@ RUN --mount=type=cache,target=/var/cache/apt \
         emacs-nox \
         gnuplot-nox \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---------------------------------------------------------------------------
+# 1a. Apache Arrow apt repository (https://arrow.apache.org/install/). Only the
+#     source is registered: no libarrow*/libparquet* package is installed, so
+#     each project picks its own version. apt lists are wiped at the end of
+#     every layer, so run `apt-get update` before installing from it.
+# ---------------------------------------------------------------------------
+RUN --mount=type=cache,target=/var/cache/apt \
+    codename="$(. /etc/os-release; echo $VERSION_CODENAME)" \
+    && curl -fsSL "https://packages.apache.org/artifactory/arrow/ubuntu/apache-arrow-apt-source-latest-${codename}.deb" \
+        -o /tmp/apache-arrow-apt-source.deb \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends /tmp/apache-arrow-apt-source.deb \
+    && rm -f /tmp/apache-arrow-apt-source.deb \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------------------------------------------------------------------------
@@ -148,7 +169,7 @@ ENV PATH=$JAVA_HOME/bin:$PATH
 # ---------------------------------------------------------------------------
 # Pinned to the sbt 1.x line: Spark builds require sbt 1.13.x and sbt 2.x is
 # not drop-in compatible with them, so don't bump past 1.x here.
-ARG SBT_VERSION=1.13.0
+ARG SBT_VERSION=1.13.2
 RUN curl -fsSL "https://github.com/sbt/sbt/releases/download/v${SBT_VERSION}/sbt-${SBT_VERSION}.tgz" \
         | tar xz -C /opt \
     && ln -sf /opt/sbt/bin/sbt /usr/local/bin/sbt
@@ -158,7 +179,7 @@ RUN curl -fsSL "https://github.com/sbt/sbt/releases/download/v${SBT_VERSION}/sbt
 #     MAVEN_HOME points to the *install* (correct usage); the local repo cache
 #     is redirected to /cache/maven via the global settings.xml (see COPY below).
 # ---------------------------------------------------------------------------
-ARG MAVEN_VERSION=3.9.16
+ARG MAVEN_VERSION=3.10.3
 RUN curl -fsSL "https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
         | tar xz -C /opt \
     && ln -sfn /opt/apache-maven-${MAVEN_VERSION} /opt/maven \
@@ -171,16 +192,16 @@ ENV MAVEN_HOME=/opt/maven
 COPY .m2/settings.xml /opt/maven/conf/settings.xml
 
 # ---------------------------------------------------------------------------
-# 4. Node.js 22 (needed by every agent harness: pi and prime-agent both ship
+# 4. Node.js 24 (needed by every agent harness: pi and prime-agent both ship
 #    as npm packages) + buf CLI.
 #    buf is pulled as a static release binary (matches host arch via uname).
 # ---------------------------------------------------------------------------
 RUN --mount=type=cache,target=/var/cache/apt \
-    curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-ARG BUF_VERSION=1.74.0
+ARG BUF_VERSION=1.76.0
 RUN curl -fsSL "https://github.com/bufbuild/buf/releases/download/v${BUF_VERSION}/buf-$(uname -s)-$(uname -m)" \
         -o /usr/local/bin/buf \
     && chmod +x /usr/local/bin/buf
@@ -196,7 +217,7 @@ ENV UV_INSTALL_DIR=/usr/local/bin \
     UV_TOOL_BIN_DIR=/usr/local/bin \
     INSTALLER_NO_MODIFY_PATH=1
 
-ARG UV_VERSION=0.13.1
+ARG UV_VERSION=0.13.15
 RUN curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
 
 ARG PYTHON_DEFAULT=3.14
@@ -233,7 +254,7 @@ ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH
 
-ARG RUST_VERSION=1.99.1
+ARG RUST_VERSION=1.100.1
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
@@ -272,7 +293,7 @@ RUN mkdir -p /cache/coursier /cache/uv /cache/pip /cache/poetry /cache/maven /ca
 #    we preserve that layout under /opt and put bin/ on PATH (a symlink into
 #    /usr/local/bin would break the lib/ lookup).
 # ---------------------------------------------------------------------------
-ARG HARDWOOD_VERSION=1.1.0.Beta2
+ARG HARDWOOD_VERSION=1.1.0.CR1
 RUN curl -fsSL "https://github.com/hardwood-hq/hardwood/releases/download/v${HARDWOOD_VERSION}/hardwood-cli-${HARDWOOD_VERSION}-linux-x86_64.tar.gz" \
         | tar xz -C /opt \
     && ln -sfn "/opt/hardwood-cli-${HARDWOOD_VERSION}-linux-x86_64" /opt/hardwood-cli
@@ -286,7 +307,7 @@ ENV PATH=/opt/hardwood-cli/bin:$PATH
 #     (dirs are world-writable, matching the cargo/uv pattern). The build and
 #     module caches are redirected to /cache for host bind-mount sharing.
 # ---------------------------------------------------------------------------
-ARG GO_VERSION=1.27.2
+ARG GO_VERSION=1.27.5
 RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | tar xz -C /opt
 ENV GOROOT=/opt/go \
     GOPATH=/opt/gopath \
@@ -301,10 +322,10 @@ RUN --mount=type=cache,target=/cache/go-build \
     && chmod -R a+rwX /cache /opt/gopath
 
 # ---------------------------------------------------------------------------
-# 10. Global npm packages (Node 22 itself comes from step 4). Three installs:
+# 10. Global npm packages (Node 24 itself comes from step 4). Three installs:
 #     - npm itself, upgraded to the latest release line (npm 12; the npm
-#       bundled with Node 22 stays on 11.x otherwise). npm 12 needs Node >=
-#       22.22 — setup_22.x in step 4 provides Node 22.23.x, so this is fine.
+#       bundled with Node 24 stays on 11.x otherwise). npm 12 needs Node >=
+#       22.22 — setup_24.x in step 4 provides Node 24.24.x, so this is fine.
 #     - eask (https://emacs-eask.github.io/) — Emacs package manager / build
 #       tool for developing, testing and dependency-managing elisp. The npm
 #       package (@emacs-eask/cli) drops a pure-JS `eask` binary straight on
@@ -315,9 +336,9 @@ RUN --mount=type=cache,target=/cache/go-build \
 #       Pinned (matches the npm dist-tag latest at bump time); bump
 #       OPENSPEC_VERSION to upgrade.
 # ---------------------------------------------------------------------------
-ARG NPM_VERSION=12.2.0
+ARG NPM_VERSION=12.2.3
 ARG EASK_VERSION=0.12.9
-ARG OPENSPEC_VERSION=1.14.3
+ARG OPENSPEC_VERSION=2.4.1
 RUN npm install -g npm@${NPM_VERSION} \
     && npm install -g @emacs-eask/cli@${EASK_VERSION} \
     && npm install -g @fission-ai/openspec@${OPENSPEC_VERSION} \

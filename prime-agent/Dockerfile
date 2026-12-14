@@ -7,7 +7,7 @@
 # it executes the bundled install-rust.sh, which downloads the real Rust
 # payload from the same pinned bucket (SHA256SUMS-verified), installs it under
 # $PRIME_AGENT_RUST_PREFIX, and pre-warms the Python kernel venv
-# (`prime-agent --prime-agent-bootstrap`, via uv). Node 22 and uv already come
+# (`prime-agent --prime-agent-bootstrap`, via uv). Node 24 and uv already come
 # from the shared base; the build below just runs that migration once at
 # build time so the image ships payload + venv prebuilt.
 #
@@ -20,10 +20,10 @@ FROM ${BASE_IMAGE}
 
 # Latest stable release (mirrors the official install.sh flow:
 #   https://app.primeintellect.ai/prime-agent/install.sh
-# resolves <base>/stable -> "v0.10.0" and installs
-#   <base>/releases/v0.10.0/prime-agent-0.10.0.tgz  via `npm install -g`).
+# resolves <base>/stable -> "v0.10.8" and installs
+#   <base>/releases/v0.10.8/prime-agent-0.10.8.tgz  via `npm install -g`).
 # Bump this ARG to upgrade.
-ARG PRIME_AGENT_VERSION=0.10.0
+ARG PRIME_AGENT_VERSION=0.10.8
 ARG PRIME_AGENT_DOWNLOAD_BASE_URL=https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev
 
 # The kernel venv (prime-agent-runtime sidecar + RLM extras; the Rust product
@@ -64,7 +64,7 @@ ENV PRIME_AGENT_RUST_PREFIX=/opt/prime-agent
 # ownership arbitration becomes per-container. Keep in sync with bins/run-pa.
 ENV PRIME_AGENT_INTERNAL_DAEMON_SUPERVISOR_REGISTRY_DIR=/tmp/prime-agent-supervisor-owners
 
-# npm install stops at the bridge: 0.10.0's package.json declares no
+# npm install stops at the bridge: 0.10.x's package.json declares no
 # postinstall, and the 0.9.x-era PRIME_AGENT_BOOTSTRAP_TOOLS_ON_INSTALL /
 # PRIME_AGENT_BOOTSTRAP_KERNEL_ON_INSTALL knobs no longer exist — installing
 # alone leaves /opt/prime-agent empty. So run the bridge once: `prime-agent

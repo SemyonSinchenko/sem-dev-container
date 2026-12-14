@@ -15,12 +15,12 @@
 ARG BASE_IMAGE=dev-shared
 FROM ${BASE_IMAGE}
 
-# Pins are bumped together: the adapter depends on @openai/codex ^0.165.0
-# (i.e. 0.165.x) and warns that other app-server versions may not be
+# Pins are bumped together: the adapter depends on @openai/codex ^0.177.4
+# (i.e. 0.177.x) and warns that other app-server versions may not be
 # compatible. Keeping the CLI on that release lets CODEX_PATH below point the
 # adapter at the image's own `codex`, so the TUI and ACP run one binary.
-ARG CODEX_VERSION=0.165.0
-ARG CODEX_ACP_VERSION=2.5.0
+ARG CODEX_VERSION=0.177.4
+ARG CODEX_ACP_VERSION=2.15.0
 
 # The adapter's own @openai/codex dependency carries a second copy of the
 # native binaries (~390 MB). CODEX_PATH makes it unused, so drop it; the build

@@ -7,7 +7,7 @@
 #   make dsh           # shared + DeepSeek Harness (dsh web + acp profiles)
 #   make claude        # shared + Claude Code (TUI + claude-agent-acp)
 #   make codex         # shared + Codex (TUI + codex-acp)
-#   make test-dsh      # dev-container plugin unit tests (Node 22+)
+#   make test-dsh      # dev-container plugin unit tests (Node 24+)
 #   make test-bins     # run-* launcher and entry-script tests (Python 3.11+)
 #   make test-run-dsh  # alias of test-bins
 #   make all           # all harnesses

@@ -11,9 +11,10 @@ base image carries all compilers, runtimes, and tools; each agent harness
 ├────────────────────────┴─┴──────────────────────┴─┴───────────────────────┴─┴─────────────────────┴─┴─────────────────────┤
 │ shared (heavy, ~everything)                                                                                               │
 │  Ubuntu 26.04 base                                                                                                        │
-│  • build-essential, cmake, protoc, gdb (built from source)                                                                │
+│  • build-essential, cmake, ninja, protoc, gdb (built from source)                                                         │
+│  • Catch2 v3, clang-format; Apache Arrow apt source (no Arrow packages installed)                                         │
 │  • Java 8/11/17/21/25 (+use-java), sbt, Maven (cache → /cache)                                                            │
-│  • Node 22, buf, uv + Python 3.10–3.15, poetry, pre-commit, openspec CLI                                                  │
+│  • Node 24, buf, uv + Python 3.10–3.15, poetry, pre-commit, openspec CLI                                                  │
 │  • zig (cargo-zigbuild), Rust toolchain + rust-analyzer/clippy                                                            │
 │  • Go + open-spdd, hardwood-cli (Parquet)                                                                                 │
 │  • emacs-nox (30.x) + gnuplot; fd/rg preinstalled so agents reuse them                                                    │
