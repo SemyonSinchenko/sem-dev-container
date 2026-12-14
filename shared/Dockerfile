@@ -300,6 +300,21 @@ RUN curl -fsSL "https://github.com/hardwood-hq/hardwood/releases/download/v${HAR
 ENV PATH=/opt/hardwood-cli/bin:$PATH
 
 # ---------------------------------------------------------------------------
+# 8b. AWS CLI v2 (https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html).
+#     PyPI's `awscli` (what `uv tool install` would fetch) is the legacy v1
+#     line, so use AWS's official v2 bundle (self-contained, ships its own
+#     Python) pinned to a release from aws/aws-cli tags; linux x86_64 only.
+#     Credentials/config come from ~/.aws or AWS_* env vars at runtime.
+# ---------------------------------------------------------------------------
+ARG AWS_CLI_VERSION=2.43.7
+RUN cd /tmp \
+    && curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_VERSION}.zip" -o awscliv2.zip \
+    && unzip -q awscliv2.zip \
+    && ./aws/install --install-dir /opt/aws-cli --bin-dir /usr/local/bin \
+    && rm -rf /tmp/aws /tmp/awscliv2.zip \
+    && aws --version
+
+# ---------------------------------------------------------------------------
 # 9. Go toolchain + the open-spdd CLI (https://github.com/gszhangwei/open-spdd).
 #     open-spdd ships as a Go module and is installed via `go install`. Go is
 #     kept on the image (GOROOT under /opt/go, GOPATH under /opt/gopath) so the

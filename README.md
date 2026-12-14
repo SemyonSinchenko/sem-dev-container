@@ -16,7 +16,7 @@ base image carries all compilers, runtimes, and tools; each agent harness
 │  • Java 8/11/17/21/25 (+use-java), sbt, Maven (cache → /cache)                                                            │
 │  • Node 24, buf, uv + Python 3.10–3.15, poetry, pre-commit, openspec CLI                                                  │
 │  • zig (cargo-zigbuild), Rust toolchain + rust-analyzer/clippy                                                            │
-│  • Go + open-spdd, hardwood-cli (Parquet)                                                                                 │
+│  • Go + open-spdd, hardwood-cli (Parquet), AWS CLI v2                                                                     │
 │  • emacs-nox (30.x) + gnuplot; fd/rg preinstalled so agents reuse them                                                    │
 │  • openssh-client + rsync (push code/results to remote benchmark hosts)                                                   │
 │  • shared caches under /cache for host bind-mounts                                                                        │
