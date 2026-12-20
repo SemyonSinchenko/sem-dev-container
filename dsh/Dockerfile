@@ -16,7 +16,7 @@
 ARG BASE_IMAGE=dev-shared
 FROM ${BASE_IMAGE}
 
-# Latest stable-track release (npm dist-tag `latest`, 2026-12-14). dsh is a
+# Latest stable-track release (npm dist-tag `latest`, 2026-12-20). dsh is a
 # developer preview that ships compatibility-breaking changes: bump this ARG
 # to upgrade. Since 0.2.2 dsh requires Node 24 (engines ^24.22.3), which the
 # shared base provides. dsh-emacs 0.5.x targets the dsh 0.1.7 wire protocol
@@ -24,7 +24,7 @@ FROM ${BASE_IMAGE}
 # This pin also ships the ACP packages (@deepseek-ai/dsh-acp and dsh-acp-app)
 # as regular dependencies of @deepseek-ai/dsh; the build check below verifies
 # that the acp profile can boot.
-ARG DSH_VERSION=0.3.0-rc.2
+ARG DSH_VERSION=0.3.0-rc.4
 
 # The web profile auto-initializes on first use into $DSH_HOME/profiles/web
 # (default ~/.dsh) and installs its plugin dependencies through pnpm, which

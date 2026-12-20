@@ -20,10 +20,10 @@ FROM ${BASE_IMAGE}
 
 # Latest stable release (mirrors the official install.sh flow:
 #   https://app.primeintellect.ai/prime-agent/install.sh
-# resolves <base>/stable -> "v0.10.8" and installs
-#   <base>/releases/v0.10.8/prime-agent-0.10.8.tgz  via `npm install -g`).
+# resolves <base>/stable -> "v0.10.10" and installs
+#   <base>/releases/v0.10.10/prime-agent-0.10.10.tgz  via `npm install -g`).
 # Bump this ARG to upgrade.
-ARG PRIME_AGENT_VERSION=0.10.8
+ARG PRIME_AGENT_VERSION=0.10.10
 ARG PRIME_AGENT_DOWNLOAD_BASE_URL=https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev
 
 # The kernel venv (prime-agent-runtime sidecar + RLM extras; the Rust product

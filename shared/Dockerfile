@@ -33,6 +33,10 @@ RUN --mount=type=cache,target=/var/cache/apt \
         ninja-build \
         catch2 \
         clang-format \
+        # --- Boost.Graph (BGL): headers + libboost_graph (GraphML/GraphViz
+        #     readers) + CMake config, find_package(Boost COMPONENTS graph).
+        # ---
+        libboost-graph-dev \
         protobuf-compiler \
         ca-certificates \
         curl \
@@ -217,7 +221,7 @@ ENV UV_INSTALL_DIR=/usr/local/bin \
     UV_TOOL_BIN_DIR=/usr/local/bin \
     INSTALLER_NO_MODIFY_PATH=1
 
-ARG UV_VERSION=0.13.15
+ARG UV_VERSION=0.14.0
 RUN curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" | sh
 
 ARG PYTHON_DEFAULT=3.14
@@ -293,7 +297,7 @@ RUN mkdir -p /cache/coursier /cache/uv /cache/pip /cache/poetry /cache/maven /ca
 #    we preserve that layout under /opt and put bin/ on PATH (a symlink into
 #    /usr/local/bin would break the lib/ lookup).
 # ---------------------------------------------------------------------------
-ARG HARDWOOD_VERSION=1.1.0.CR1
+ARG HARDWOOD_VERSION=1.1.0.CR2
 RUN curl -fsSL "https://github.com/hardwood-hq/hardwood/releases/download/v${HARDWOOD_VERSION}/hardwood-cli-${HARDWOOD_VERSION}-linux-x86_64.tar.gz" \
         | tar xz -C /opt \
     && ln -sfn "/opt/hardwood-cli-${HARDWOOD_VERSION}-linux-x86_64" /opt/hardwood-cli
@@ -306,7 +310,7 @@ ENV PATH=/opt/hardwood-cli/bin:$PATH
 #     Python) pinned to a release from aws/aws-cli tags; linux x86_64 only.
 #     Credentials/config come from ~/.aws or AWS_* env vars at runtime.
 # ---------------------------------------------------------------------------
-ARG AWS_CLI_VERSION=2.43.7
+ARG AWS_CLI_VERSION=2.44.5
 RUN cd /tmp \
     && curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_VERSION}.zip" -o awscliv2.zip \
     && unzip -q awscliv2.zip \

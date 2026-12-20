@@ -17,11 +17,11 @@ FROM ${BASE_IMAGE}
 
 # Pins are bumped together: the adapter depends on an exact
 # @anthropic-ai/claude-agent-sdk, which is built against one Claude Code
-# release (adapter 0.117.1 -> SDK 0.3.341 -> Claude Code 2.1.341). Keeping the
+# release (adapter 0.118.1 -> SDK 0.3.347 -> Claude Code 2.1.347). Keeping the
 # CLI on that release lets CLAUDE_CODE_EXECUTABLE below point the adapter at
 # the image's own `claude`, so the TUI and ACP run one binary.
-ARG CLAUDE_CODE_VERSION=2.1.341
-ARG CLAUDE_ACP_VERSION=0.117.1
+ARG CLAUDE_CODE_VERSION=2.1.347
+ARG CLAUDE_ACP_VERSION=0.118.1
 
 # --allow-scripts: the shared base ships npm 12, which blocks install scripts
 # not covered by an allowScripts policy. claude-code's postinstall links the
