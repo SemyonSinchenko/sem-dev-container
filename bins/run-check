@@ -123,6 +123,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         "podman only), ro, or rw")
     dc.add_outbox_args(p)
     dc.add_identity_args(p)
+    dc.add_guix_args(p)
     p.add_argument("--offline", action="store_true",
                    help="run with no network (--network none)")
     p.add_argument("--target-from", choices=sorted(TARGET_FROM), metavar="HARNESS",
@@ -169,7 +170,10 @@ def main(argv: list[str] | None = None) -> int:
 
     cmd = [engine, "run", "--rm", "-it" if sys.stdin.isatty() else "-i"]
     cmd += dc.engine_run_options(HARNESS, pwd, args)
+    cmd += dc.guix_run_options(args.guix)
     for spec in build_mounts(home, pwd, args.selinux, args.mount, outbox, volume):
+        cmd += ["-v", spec]
+    for spec in dc.guix_mounts(args.guix):
         cmd += ["-v", spec]
     cmd += ["-w", str(pwd)]
     extra = []
@@ -177,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         extra.append(f"AGENT_ROLE={args.role}")
     extra += dc.mount_envs(args)
     extra += dc.outbox_envs(outbox)
+    extra += dc.guix_envs(args.guix, PROG)
     # No passthrough keys and no SearXNG: only what the check itself needs.
     # --env extras come last and win, so a check can opt in to one variable.
     fixed = {"CARGO_TARGET_DIR": "CARGO_TARGET_DIR=/target"}

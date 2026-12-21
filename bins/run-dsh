@@ -152,12 +152,12 @@ def project_state_dir(pwd: Path, role: str | None) -> Path:
     return pwd / PROJECT_STATE_DIR / "roles" / role
 
 
-def ensure_mount_sources(home: Path, pwd: Path, project_state: Path) -> None:
+def ensure_mount_sources(home: Path, pwd: Path, project_state: Path, state: Path | None = None) -> None:
     """Create host dirs that will be bind-mounted (podman refuses to create them)."""
     dirs = [
         pwd,
         project_state,
-        home / STATE_DIR,
+        state or home / STATE_DIR,
         home / AGENTS_DIR,
         *dc.cache_dirs(home),
     ]
@@ -167,12 +167,13 @@ def ensure_mount_sources(home: Path, pwd: Path, project_state: Path) -> None:
 
 def build_mounts(home: Path, pwd: Path, selinux: bool, volume: str,
                  project_state: Path, mode: str = "rw",
-                 outbox: Path | None = None) -> list[str]:
+                 outbox: Path | None = None,
+                 state: Path | None = None) -> list[str]:
     """-v specs: bind mounts (host:container) + the per-project named volume."""
     z = ":z" if selinux else ""
     specs = [
         dc.project_mount(pwd, mode, selinux),
-        f"{home / STATE_DIR}:/root/{STATE_DIR}{z}",
+        f"{state or home / STATE_DIR}:/root/{STATE_DIR}{z}",
         f"{home / AGENTS_DIR}:/root/{AGENTS_DIR}{z}",
         *dc.cache_mounts(home, z),
     ]
@@ -354,6 +355,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     dc.add_mount_args(p)
     dc.add_outbox_args(p)
     dc.add_identity_args(p)
+    dc.add_account_args(p)
+    dc.add_guix_args(p)
     p.add_argument("agent_args", nargs="*", metavar="ARG",
                    help="extra arguments forwarded to the container app")
     args = p.parse_args(argv)
@@ -372,11 +375,13 @@ def main(argv: list[str] | None = None) -> int:
     pwd = Path.cwd()
     project_state = project_state_dir(pwd, args.role)
     engine = dc.resolve_engine(args.engine)
+    account = dc.account_state_dir(home, 'dsh', args.account, 'run-dsh')
+    state = account[1] if account else None
     dc.check_engine_support(args, engine, "run-dsh")
     outbox = dc.resolve_outbox(pwd, args.outbox, "run-dsh")
     volume = dc.target_volume(VOLUME_PREFIX, pwd, args.role, args.shared_target)
 
-    ensure_mount_sources(home, pwd, project_state)
+    ensure_mount_sources(home, pwd, project_state, state=state)
     dc.ensure_outbox(outbox)
     # One container per role and project: two would share one role dir.
     # Taken under --dry-run too (released at exit), so the guard is testable.
@@ -392,8 +397,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         cmd = [engine, "run", "--rm", "-it" if sys.stdin.isatty() else "-i"]
     cmd += dc.engine_run_options("dsh", pwd, args)
+    cmd += dc.guix_run_options(args.guix)
     for spec in build_mounts(home, pwd, args.selinux, volume, project_state,
-                             dc.mount_mode(args), outbox):
+                             dc.mount_mode(args), outbox, state=state):
+        cmd += ["-v", spec]
+    for spec in dc.guix_mounts(args.guix):
         cmd += ["-v", spec]
     cmd += ["-w", str(pwd)]
     # Project-local DSH data; the container entry uses these to apply the
@@ -414,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         project_envs.append(f"AGENT_ROLE={args.role}")
     project_envs += dc.mount_envs(args)
     project_envs += dc.outbox_envs(outbox)
+    project_envs += dc.account_envs(account) + dc.guix_envs(args.guix, 'run-dsh')
     for env in build_envs(project_envs + args.env,
                           forward_searxng=engine == "podman"):
         cmd += ["-e", env]

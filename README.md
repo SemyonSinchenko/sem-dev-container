@@ -928,6 +928,68 @@ before anything starts.
 - **Abbreviations:** the new options make some argparse abbreviations
   ambiguous (`--s`/`--sh`, `--n`, `--a`); full option names all still work.
 
+## Accounts and Guix (sysconfig)
+
+Two opt-in options for working on a Guix-managed host configuration
+(`~/sysconfig`) from these containers. Without them every launcher emits
+exactly the command it did before (`tests/test_golden_compat.py`); with them
+the exact commands are pinned in `tests/golden/sysconfig-*.txt`
+(`tests/test_sysconfig.py`).
+
+### `--account NAME` (run-claude, run-codex, run-dsh, run-pi, run-pa)
+
+Mounts the state dir of one account instead of the launcher's default
+(`~/.claude-personal`, `~/.codex`, …). Accounts are read from
+`~/.config/sem-dev-container/accounts.tsv`, which sysconfig generates from its
+secrets registry (`<tool>@<profile> TAB <tool> TAB <state dir> TAB <var>`).
+`NAME` is `work` (expands to `<tool>@work`) or the full `claude@work`.
+
+* only that dir is mounted: `run-claude --account work` sees neither
+  `~/.claude-personal` nor any codex/dsh state;
+* an account of another tool is refused (`run-claude --account codex@work`);
+* the container gets `SEM_AGENT_ACCOUNT=<tool>@<profile>`;
+* per-project session over-mounts, roles and the /target volume are unchanged.
+
+API keys are not part of the account: they still come from the launcher's
+environment (sysconfig wraps `run-*` to supply them per process).
+
+### `--guix volume|host` (all launchers, including run-check)
+
+`--guix volume` — an own store and daemon in the named volumes
+`guix-sandbox-{gnu,var-guix,etc-guix,root-config-guix}` (the same volumes as
+sysconfig's `bin/guix-sandbox.sh`, so an existing store carries over), with
+the `nested` privileges a guix-daemon needs for chroot builds in rootless
+podman: `--cap-add=SYS_ADMIN --cap-add=NET_ADMIN`, `seccomp=unconfined`,
+`unmask=ALL`, `label=disable`, `/dev/fuse`. These stay inside your user
+namespace but drop SELinux separation between the container and your
+processes. The daemon is started inside by sysconfig's
+`sandbox/bootstrap-guix.sh` (idempotent; first run installs Guix into the
+volumes). Env: `SEM_GUIX=volume`.
+
+`--guix host` — the host's `/gnu/store` read-only plus the host daemon socket
+`/var/guix/daemon-socket/socket`; the client is the host's `guix` resolved
+into the store (`SEM_GUIX_CLIENT=/gnu/store/…/bin/guix`,
+`GUIX_DAEMON_SOCKET`, `SEM_GUIX=host`). Runs with `label=disable` (a `:z` on
+the host store would relabel it). Not mounted: `/var/guix/profiles`,
+`~/.guix-home`, `~/.guix-profile`, `~/.config/guix`.
+
+What an agent **can** do with `--guix host`: build anything (`guix build`,
+`guix home build`, `guix time-machine`), which grows the host store; register
+temporary GC roots for its own builds; run `guix gc` (the daemon lets any
+user collect *dead* store items — never live profiles); talk to the
+substitute servers the host daemon trusts.
+
+What it **cannot** do: switch or roll back the human's profiles (`guix home
+reconfigure`, `guix package`, `guix pull` need `/var/guix/profiles` and
+`~/.guix-home`, which are not mounted), write to `/gnu/store` directly (it is
+read-only; only the daemon writes), import archives signed by keys the host
+does not authorize, or change the daemon's configuration.
+
+Checks: `run-check --guix volume -- bin/sysconfig-check.sh` (in the sysconfig
+repo) builds the home environment, lints the channel, smoke-tests `guix home
+container`, runs the `sem-secrets` ERT suite and flags changes to secrets,
+activation gexps and new download URLs.
+
 ## Web search (SearXNG)
 
 The host runs SearXNG 24/7 (quadlet

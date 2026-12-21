@@ -58,23 +58,24 @@ PASSTHROUGH_KEYS = [
 ]
 
 
-def ensure_mount_sources(home: Path, pwd: Path) -> None:
+def ensure_mount_sources(home: Path, pwd: Path, state: Path | None = None) -> None:
     """Create host dirs that will be bind-mounted (podman refuses to create them)."""
     dirs = [
         pwd,
-        home / STATE_DIR,
+        state or home / STATE_DIR,
         *dc.cache_dirs(home),
     ]
     for d in dirs:
         d.mkdir(parents=True, exist_ok=True)
 
 
-def build_mounts(home: Path, pwd: Path, selinux: bool) -> list[str]:
+def build_mounts(home: Path, pwd: Path, selinux: bool,
+                 state: Path | None = None) -> list[str]:
     """-v specs: bind mounts (host:container) + the per-project named volume."""
     z = ":z" if selinux else ""
     specs = [
         f"{pwd}:{pwd}{z}",
-        f"{home / STATE_DIR}:/root/{STATE_DIR}{z}",
+        f"{state or home / STATE_DIR}:/root/{STATE_DIR}{z}",
         *dc.cache_mounts(home, z),
     ]
     # Re-mount .git read-only over the rw project mount above (a later -v
@@ -155,6 +156,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         "KEY alone passes the host value through")
     p.add_argument("--dry-run", action="store_true",
                    help="print the command and exit without running it")
+    dc.add_account_args(p)
+    dc.add_guix_args(p)
     p.add_argument("agent_args", nargs="*", metavar="ARG",
                    help="extra arguments forwarded to the agent binary")
     return p.parse_args(argv)
@@ -165,18 +168,24 @@ def main(argv: list[str] | None = None) -> int:
     home = Path.home()
     pwd = Path.cwd()
     engine = dc.resolve_engine(args.engine)
+    account = dc.account_state_dir(home, 'prime', args.account, 'run-pa')
+    state = account[1] if account else None
 
-    ensure_mount_sources(home, pwd)
+    ensure_mount_sources(home, pwd, state=state)
 
     cmd = [engine, "run", "--rm", "-it" if sys.stdin.isatty() else "-i"]
-    for spec in build_mounts(home, pwd, args.selinux):
+    cmd += dc.guix_run_options(args.guix)
+    for spec in build_mounts(home, pwd, args.selinux, state=state):
+        cmd += ["-v", spec]
+    for spec in dc.guix_mounts(args.guix):
         cmd += ["-v", spec]
     # This nested tmpfs masks only daemon-lifetime state; ~/.prime's sessions,
     # auth, and configuration remain on the host bind mount above.
     for target in build_tmpfs_mounts():
         cmd += ["--tmpfs", target]
     cmd += ["-w", str(pwd)]
-    for env in build_envs(args.env, forward_searxng=engine == "podman"):
+    sem_envs = dc.account_envs(account) + dc.guix_envs(args.guix, 'run-pa')
+    for env in build_envs(sem_envs + args.env, forward_searxng=engine == "podman"):
         cmd += ["-e", env]
     # Forward only container 127.0.0.1:7331 to host 127.0.0.1:7331 for the
     # host SearXNG service. Docker has no equivalent: publish the service port
