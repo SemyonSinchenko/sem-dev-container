@@ -117,6 +117,7 @@ containers.
 | `tests/test_mount_modes.py` | `--mount rw\|ro\|overlay`: mount specs, DSH state bind, docker refusal |
 | `tests/test_outbox.py` | `--outbox`: validation, creation, mount order |
 | `tests/test_identity.py` | `--label`, `--name`, `--timeout` |
+| `tests/test_extra_mounts.py` | `--volume` and `--ssh-agent`: specs, every refusal, order before the `.git` remount, env vars, socket check, `known_hosts` |
 | `tests/test_claude_entry.py` | `claude-dev-entry`: `CLAUDE.md` untouched by default, "This run" section, no stdout |
 | `tests/test_codex_entry.py` | `codex-dev-entry` and the `codex` wrapper: managed config, "This run" section identical to Claude's, mode mapping, no stdout |
 | `tests/golden/` | expected `--dry-run` output per launcher and case (normalised paths/port), plus snapshots of the default DSH environment text |
@@ -162,7 +163,12 @@ run-pi --engine docker       # docker instead of podman (default: auto-detect)
 run-pi --no-selinux          # drop the :z suffix on bind mounts
 run-pi --env FOO=bar         # extra env var; KEY alone passes the host value
 run-pi --dry-run             # print the podman/docker command without running
+run-pi --volume ~/ref        # extra host path at the same path, ro (`:rw` to write)
+run-pi --ssh-agent "$SSH_AUTH_SOCK"  # host ssh-agent + known_hosts (ro)
 ```
+
+`--volume` and `--ssh-agent` work in every launcher except run-check; see
+"Extra host mounts" below.
 
 > Script options must come before `--` or `--exec`; everything after is
 > container-side.
@@ -995,6 +1001,70 @@ Checks: `run-check --guix volume -- bin/sysconfig-check.sh` (in the sysconfig
 repo) builds the home environment, lints the channel, smoke-tests `guix home
 container`, runs the `sem-secrets` ERT suite and flags changes to secrets,
 activation gexps and new download URLs.
+
+## Extra host mounts
+
+Two opt-in options in run-claude, run-codex, run-dsh, run-pi and run-pa (TUI,
+web and `--acp` alike). Without them every launcher emits exactly the command
+it did before (`tests/test_golden_compat.py`); with them the behaviour is
+pinned by `tests/test_extra_mounts.py`.
+
+### `--volume HOST[:ro|:rw]` (repeatable)
+
+Bind-mounts an existing host file or dir at the **same absolute path** in the
+container, read-only unless `:rw` is given:
+
+```sh
+run-claude --volume ~/src/other-repo --volume ~/scratch:rw
+# -v /home/me/src/other-repo:/home/me/src/other-repo:ro,z
+# -v /home/me/scratch:/home/me/scratch:rw,z
+# -e DEVC_EXTRA_VOLUMES=/home/me/src/other-repo:ro,/home/me/scratch:rw
+```
+
+`HOST` is expanded (`~`), made absolute against the current dir and resolved
+(a symlink is judged by its target). `,z` is added unless `--no-selinux`; it
+relabels the host path for containers, like every other bind mount here. The
+mounts come after the project and state mounts and before the read-only
+`.git` remount, so they cannot undo it. `DEVC_EXTRA_VOLUMES` (comma-separated
+`PATH:MODE`) tells the agent what it got; it is set only with `--volume`.
+
+Refused, with a message and a non-zero exit, before anything is created:
+
+* `/`, `$HOME`, or any ancestor of `$HOME`;
+* anything equal to, inside, or an ancestor of `~/.ssh`, `~/.gnupg`,
+  `~/.config/gh`, `~/.aws`, `~/.local/share/keyrings` or
+  `~/.config/sem-dev-container` (so `~/.config` and `~/.local/share` are
+  refused too);
+* a path ending in `.kdbx` (KeePassXC database);
+* a path overlapping the project dir (equal, ancestor or inside: it is
+  already mounted) or the state dir the launcher mounts (the default one, or
+  the `--account` one);
+* a path that does not exist, or contains `:` or `,` (they would break the
+  `-v` spec);
+* the same resolved path twice.
+
+### `--ssh-agent SOCKET`
+
+Gives the agent the host's ssh-agent without any key file: `SOCKET` must be
+an existing unix socket (typically `"$SSH_AUTH_SOCK"`). It is mounted at
+`/run/devc/ssh-agent.sock` (`:z` unless `--no-selinux`) and
+`SSH_AUTH_SOCK=/run/devc/ssh-agent.sock` is set (a later `--env` wins). When
+`~/.ssh/known_hosts` exists on the host it is mounted read-only at
+`/root/.ssh/known_hosts` so host keys can be verified; the launcher only
+checks that it exists and never reads it. Nothing else from `~/.ssh` is
+mounted.
+
+The agent can then use every key the ssh-agent holds (sign, not export) for
+as long as the container runs. Prefer an agent that holds only the keys the
+task needs, or one that confirms each use (`ssh-add -c`).
+
+**SELinux: UNVERIFIED.** Connecting from a `container_t` process to a
+host-side socket owned by another domain may be denied by policy even with
+`:z` (which relabels the socket file, not the listening process), and `:z`
+also relabels the host's `~/.ssh/known_hosts`. This has not been tested on a
+Fedora (SELinux enforcing) host. If `ssh-add -l` fails in the container, check
+`ausearch -m avc -ts recent` on the host; the launcher deliberately does not
+add `--security-opt label=disable`.
 
 ## Web search (SearXNG)
 

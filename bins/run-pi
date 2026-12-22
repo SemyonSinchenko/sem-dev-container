@@ -65,7 +65,8 @@ def ensure_mount_sources(home: Path, pwd: Path, state: Path | None = None) -> No
 
 
 def build_mounts(home: Path, pwd: Path, selinux: bool,
-                 state: Path | None = None) -> list[str]:
+                 state: Path | None = None,
+                 extra: list[str] | None = None) -> list[str]:
     """-v specs: bind mounts (host:container) + the per-project named volume."""
     z = ":z" if selinux else ""
     specs = [
@@ -73,6 +74,9 @@ def build_mounts(home: Path, pwd: Path, selinux: bool,
         f"{state or home / STATE_DIR}:/root/{STATE_DIR}{z}",
         *dc.cache_mounts(home, z),
     ]
+    # --volume / --ssh-agent mounts: after the project and state mounts,
+    # before the .git remount below, so they cannot undo it.
+    specs += extra or []
     # Re-mount .git read-only over the rw project mount above (a later -v
     # entry wins; see APPEND_SYSTEM.md): commits belong on the host.
     specs += dc.git_ro_mount(pwd, selinux)
@@ -126,6 +130,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                    help="print the command and exit without running it")
     dc.add_account_args(p)
     dc.add_guix_args(p)
+    dc.add_extra_mount_args(p)
     p.add_argument("agent_args", nargs="*", metavar="ARG",
                    help="extra arguments forwarded to the agent binary")
     return p.parse_args(argv)
@@ -138,17 +143,23 @@ def main(argv: list[str] | None = None) -> int:
     engine = dc.resolve_engine(args.engine)
     account = dc.account_state_dir(home, 'pi', args.account, 'run-pi')
     state = account[1] if account else None
+    volumes = dc.resolve_volumes(args.volume, home, pwd, state or home / STATE_DIR,
+                                 "run-pi")
+    ssh_sock = dc.ssh_agent_socket(args.ssh_agent, "run-pi")
 
     ensure_mount_sources(home, pwd, state=state)
 
     cmd = [engine, "run", "--rm", "-it" if sys.stdin.isatty() else "-i"]
     cmd += dc.guix_run_options(args.guix)
-    for spec in build_mounts(home, pwd, args.selinux, state=state):
+    for spec in build_mounts(home, pwd, args.selinux, state=state,
+                             extra=dc.extra_mounts(volumes, ssh_sock, home,
+                                                   args.selinux)):
         cmd += ["-v", spec]
     for spec in dc.guix_mounts(args.guix):
         cmd += ["-v", spec]
     cmd += ["-w", str(pwd)]
     sem_envs = dc.account_envs(account) + dc.guix_envs(args.guix, 'run-pi')
+    sem_envs += dc.extra_mount_envs(volumes, ssh_sock)
     for env in build_envs(sem_envs + args.env, forward_searxng=engine == "podman"):
         cmd += ["-e", env]
     # Forward only container 127.0.0.1:7331 to host 127.0.0.1:7331 for the

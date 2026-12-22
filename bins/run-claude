@@ -150,7 +150,8 @@ def ensure_mount_sources(home: Path, pwd: Path, project_state: Path, state: Path
 def build_mounts(home: Path, pwd: Path, selinux: bool, project_state: Path,
                  volume: str, mode: str = "rw",
                  outbox: Path | None = None,
-                 state: Path | None = None) -> list[str]:
+                 state: Path | None = None,
+                 extra: list[str] | None = None) -> list[str]:
     """-v specs: bind mounts (host:container) + the per-project named volume."""
     z = ":z" if selinux else ""
     specs = [
@@ -168,6 +169,9 @@ def build_mounts(home: Path, pwd: Path, selinux: bool, project_state: Path,
     # the role's own dir, so parallel roles never share transcripts.
     for name in PROJECT_STATE_DIRS + PROJECT_STATE_FILES:
         specs.append(f"{project_state / name}:{CONFIG_DIR}/{name}{z}")
+    # --volume / --ssh-agent mounts: after the project and state mounts,
+    # before the .git remount below, so they cannot undo it.
+    specs += extra or []
     # Re-mount .git read-only over the project mount above (see
     # APPEND_SYSTEM.md): commits belong on the host.
     specs += dc.git_ro_mount(pwd, selinux)
@@ -226,6 +230,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     dc.add_identity_args(p)
     dc.add_account_args(p)
     dc.add_guix_args(p)
+    dc.add_extra_mount_args(p)
     p.add_argument("agent_args", nargs="*", metavar="ARG",
                    help="extra arguments forwarded to the container app")
     args = p.parse_args(argv)
@@ -247,6 +252,9 @@ def main(argv: list[str] | None = None) -> int:
     state = account[1] if account else None
     dc.check_engine_support(args, engine, "run-claude")
     outbox = dc.resolve_outbox(pwd, args.outbox, "run-claude")
+    volumes = dc.resolve_volumes(args.volume, home, pwd, state or home / STATE_DIR,
+                                 "run-claude")
+    ssh_sock = dc.ssh_agent_socket(args.ssh_agent, "run-claude")
     project_state = project_state_dir(pwd, args.role)
     volume = dc.target_volume(VOLUME_PREFIX, pwd, args.role, args.shared_target)
 
@@ -268,7 +276,9 @@ def main(argv: list[str] | None = None) -> int:
     cmd += dc.engine_run_options(AGENT, pwd, args)
     cmd += dc.guix_run_options(args.guix)
     for spec in build_mounts(home, pwd, args.selinux, project_state, volume,
-                             dc.mount_mode(args), outbox, state=state):
+                             dc.mount_mode(args), outbox, state=state,
+                             extra=dc.extra_mounts(volumes, ssh_sock, home,
+                                                   args.selinux)):
         cmd += ["-v", spec]
     for spec in dc.guix_mounts(args.guix):
         cmd += ["-v", spec]
@@ -289,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     project_envs += dc.mount_envs(args)
     project_envs += dc.outbox_envs(outbox)
     project_envs += dc.account_envs(account) + dc.guix_envs(args.guix, 'run-claude')
+    project_envs += dc.extra_mount_envs(volumes, ssh_sock)
     for env in build_envs(project_envs + args.env,
                           forward_searxng=engine == "podman"):
         cmd += ["-e", env]

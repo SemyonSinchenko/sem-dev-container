@@ -22,6 +22,7 @@ import fcntl
 import os
 import re
 import shutil
+import stat
 import sys
 from pathlib import Path
 
@@ -514,3 +515,143 @@ def guix_envs(mode: str | None, prog: str) -> list[str]:
                 f"GUIX_DAEMON_SOCKET={GUIX_HOST_SOCKET}",
                 f"SEM_GUIX_CLIENT={host_guix_client(prog)}"]
     return []
+
+
+# --- extra host mounts: --volume and --ssh-agent ----------------------------
+#
+# Both are opt-in: without them every launcher emits exactly what it did
+# before (tests/test_golden_compat.py). See README: "Extra host mounts".
+
+VOLUME_MODES = ("ro", "rw")
+# Host dirs (relative to $HOME) that hold credentials or the launchers' own
+# config. A --volume may be neither inside nor equal to one of them, nor an
+# ancestor of one (mounting ~/.config would expose ~/.config/gh).
+VOLUME_FORBIDDEN = (".ssh", ".gnupg", ".config/gh", ".aws",
+                    ".local/share/keyrings", ".config/sem-dev-container")
+# Where --ssh-agent puts the host agent socket, and SSH_AUTH_SOCK with it.
+SSH_AGENT_TARGET = "/run/devc/ssh-agent.sock"
+# Mounted read-only with --ssh-agent when it exists on the host, so the
+# agent's ssh can verify host keys; its contents are never read here.
+KNOWN_HOSTS = Path(".ssh/known_hosts")
+KNOWN_HOSTS_TARGET = "/root/.ssh/known_hosts"
+
+
+def add_extra_mount_args(parser: argparse.ArgumentParser) -> None:
+    """Register --volume and --ssh-agent."""
+    parser.add_argument("--volume", action="append", default=[],
+                        metavar="HOST[:ro|:rw]",
+                        help="bind-mount the existing host path HOST at the same "
+                             "absolute path (repeatable; mode ro by default); "
+                             "listed in DEVC_EXTRA_VOLUMES")
+    parser.add_argument("--ssh-agent", metavar="SOCKET",
+                        help="mount the host ssh-agent unix socket SOCKET at "
+                             f"{SSH_AGENT_TARGET} (SSH_AUTH_SOCK), plus "
+                             f"~/{KNOWN_HOSTS} read-only when it exists")
+
+
+def _forms(path: Path) -> set[Path]:
+    """A path as given and with symlinks resolved, so either spelling of
+    $HOME or the project (e.g. /home vs /var/home) is caught."""
+    return {path, path.resolve()}
+
+
+def _overlaps(a: Path, b: Path) -> bool:
+    """a and b are the same path, or one contains the other."""
+    return a == b or a in b.parents or b in a.parents
+
+
+def resolve_volumes(values: list[str], home: Path, pwd: Path, state: Path,
+                    prog: str) -> list[tuple[Path, str]]:
+    """(canonical host path, mode) per --volume, or exit with a message.
+
+    The path is expanded (`~`), made absolute against the project dir and
+    resolved, so a symlink is judged by where it points. `state` is the host
+    state dir the launcher mounts (the default one, or the --account one).
+    """
+    homes = _forms(home)
+    projects = _forms(pwd)
+    states = _forms(state)
+    forbidden = {f for rel in VOLUME_FORBIDDEN for h in homes for f in _forms(h / rel)}
+    seen: dict[Path, str] = {}
+    out: list[tuple[Path, str]] = []
+    for value in values:
+        def reject(reason: str) -> None:
+            sys.exit(f"{prog}: --volume {value}: {reason}")
+
+        raw, mode = value, "ro"
+        for m in VOLUME_MODES:
+            if value.endswith(":" + m):
+                raw, mode = value[:-len(m) - 1], m
+                break
+        if not raw:
+            reject("missing host path")
+        if ":" in raw or "," in raw:
+            reject("the path must not contain ':' or ',' (mode is :ro or :rw)")
+        path = (pwd / Path(raw).expanduser()).resolve()
+        if not path.exists():
+            reject(f"{path} does not exist")
+        if path == Path("/"):
+            reject("refusing to mount /")
+        if any(path == h or path in h.parents for h in homes):
+            reject(f"{path} is $HOME or contains it")
+        for f in sorted(forbidden):
+            if _overlaps(path, f):
+                reject(f"{path} overlaps {f}, which holds credentials or launcher config")
+        if path.name.lower().endswith(".kdbx") or raw.lower().endswith(".kdbx"):
+            reject("refusing to mount a KeePassXC database")
+        for p in sorted(projects):
+            if _overlaps(path, p):
+                reject(f"{path} overlaps the project dir {p} (already mounted)")
+        for s in sorted(states):
+            if _overlaps(path, s):
+                reject(f"{path} overlaps the state dir {s} (already mounted)")
+        if path in seen:
+            reject(f"{path} is given twice")
+        seen[path] = mode
+        out.append((path, mode))
+    return out
+
+
+def ssh_agent_socket(value: str | None, prog: str) -> Path | None:
+    """Canonical host ssh-agent socket for --ssh-agent, or exit with a message."""
+    if value is None:
+        return None
+    path = Path(value).expanduser().resolve()
+    try:
+        st = os.stat(path)
+    except OSError as exc:
+        sys.exit(f"{prog}: --ssh-agent {value}: {exc.strerror}")
+    if not stat.S_ISSOCK(st.st_mode):
+        sys.exit(f"{prog}: --ssh-agent {value}: {path} is not a unix socket")
+    if ":" in str(path) or "," in str(path):
+        sys.exit(f"{prog}: --ssh-agent {value}: the path must not contain ':' or ','")
+    return path
+
+
+def extra_mounts(volumes: list[tuple[Path, str]], ssh_sock: Path | None,
+                 home: Path, selinux: bool) -> list[str]:
+    """-v specs for --volume (same path in the container) and --ssh-agent.
+
+    The launchers place them after the project and state mounts and before
+    the read-only .git remount, so nothing here can undo that remount.
+    """
+    z = ",z" if selinux else ""
+    specs = [f"{path}:{path}:{mode}{z}" for path, mode in volumes]
+    if ssh_sock is not None:
+        specs.append(f"{ssh_sock}:{SSH_AGENT_TARGET}{':z' if selinux else ''}")
+        known_hosts = home / KNOWN_HOSTS
+        if known_hosts.exists():
+            specs.append(f"{known_hosts}:{KNOWN_HOSTS_TARGET}:ro{z}")
+    return specs
+
+
+def extra_mount_envs(volumes: list[tuple[Path, str]], ssh_sock: Path | None) -> list[str]:
+    """DEVC_EXTRA_VOLUMES (comma-separated PATH:MODE) with --volume, and
+    SSH_AUTH_SOCK with --ssh-agent; empty without them."""
+    envs = []
+    if volumes:
+        envs.append("DEVC_EXTRA_VOLUMES=" +
+                    ",".join(f"{path}:{mode}" for path, mode in volumes))
+    if ssh_sock is not None:
+        envs.append(f"SSH_AUTH_SOCK={SSH_AGENT_TARGET}")
+    return envs
