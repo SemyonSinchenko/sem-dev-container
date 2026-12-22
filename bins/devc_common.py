@@ -348,6 +348,14 @@ def add_identity_args(parser: argparse.ArgumentParser) -> None:
                              "(podman only; `podman run` then exits 255)")
 
 
+# `--acp`: the container's stdout is the ACP JSON-RPC stream (prompts,
+# replies, tool output).  The engine's default log driver (journald on
+# Fedora) would copy all of it into the user journal, line by line, under the
+# container name.  The ACP client already has the stream; keep no copy.
+# docker and podman both accept `none`.
+ACP_LOG_OPTIONS = ["--log-driver", "none"]
+
+
 def engine_run_options(harness: str, pwd: Path, args: argparse.Namespace) -> list[str]:
     """Options placed right after `run --rm -i/-it`: labels, --name, --timeout.
 

@@ -260,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     # terminal echo and CR/LF translation, both of which corrupt ACP JSON-RPC
     # framing. The TUI keeps its interactive terminal when stdin is a TTY.
     if args.acp:
-        cmd = [engine, "run", "--rm", "-i"]
+        cmd = [engine, "run", "--rm", "-i", *dc.ACP_LOG_OPTIONS]
     else:
         cmd = [engine, "run", "--rm", "-it" if sys.stdin.isatty() else "-i"]
     cmd += dc.engine_run_options(AGENT, pwd, args)

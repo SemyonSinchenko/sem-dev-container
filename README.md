@@ -65,6 +65,12 @@ run-codex
 run-codex --acp
 ```
 
+With `--acp` the container runs with `--log-driver none`: its stdout is the
+ACP JSON-RPC stream, and the engine's default log driver (journald on
+Fedora) would copy every prompt, reply and tool output into the user journal.
+The ACP client already has the stream; `podman logs` shows nothing for these
+containers.
+
 ## Layout
 
 | Path | Role |
