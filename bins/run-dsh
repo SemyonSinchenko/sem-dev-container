@@ -58,6 +58,7 @@ Examples:
   run-dsh --exec dsh --help     # run an arbitrary command instead of the server
   run-dsh --engine docker       # use docker instead of podman
   run-dsh --dry-run             # print the command instead of running it
+  run-dsh --forward-port 7332   # also reach host 127.0.0.1:7332 (podman)
 
 Multi-agent runs (README: "Roles and capability profiles"):
   --role NAME        own DSH project data (<project>/.dsh/roles/NAME; the
@@ -362,6 +363,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     dc.add_account_args(p)
     dc.add_guix_args(p)
     dc.add_extra_mount_args(p)
+    dc.add_forward_port_args(p)
     p.add_argument("agent_args", nargs="*", metavar="ARG",
                    help="extra arguments forwarded to the container app")
     args = p.parse_args(argv)
@@ -440,9 +442,10 @@ def main(argv: list[str] | None = None) -> int:
 
     port: int | None = None
     # -T 7331 forwards only container loopback port 7331 to the same port on
-    # host loopback for SearXNG. Docker has no equivalent: publish SearXNG on
-    # a host-reachable address and override SEARXNG_URL instead.
-    podman_network = ["--network", "pasta:-T,7331"] if engine == "podman" else []
+    # host loopback for SearXNG, plus one -T per --forward-port. Docker has
+    # no equivalent: publish SearXNG on a host-reachable address and
+    # override SEARXNG_URL instead (--forward-port exits 2 there).
+    podman_network = ["--network", dc.pasta_network(args)] if engine == "podman" else []
     if args.acp:
         # Same mounts, cwd, env and SearXNG loopback forwarding as web mode,
         # but no published port and no --host-lo-to-ns-lo (there is no port to
@@ -476,7 +479,8 @@ def main(argv: list[str] | None = None) -> int:
         # address (our -p bind below) to the namespace loopback instead.
         # Docker has no equivalent: its DNAT only reaches the bridge.
         if podman_network:
-            cmd += [podman_network[0], "pasta:--host-lo-to-ns-lo,-T,7331"]
+            cmd += [podman_network[0],
+                    dc.pasta_network(args, "--host-lo-to-ns-lo")]
         cmd += ["-p", f"{HOST_BIND}:{port}:{CONTAINER_PORT}"]
         # dsh >= 0.2.0 dropped --public-url: the server prints its
         # container-side URL and the startup banner explains the 127.0.0.1

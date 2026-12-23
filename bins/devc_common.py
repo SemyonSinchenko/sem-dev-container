@@ -41,6 +41,7 @@ CACHES = [
 # Container loopback URL of the host SearXNG instance; podman forwards the
 # port with `--network pasta:-T,7331`.
 SEARXNG_URL = "http://127.0.0.1:7331"
+SEARXNG_PORT = 7331
 
 
 def resolve_engine(engine: str) -> str:
@@ -213,7 +214,7 @@ def add_mount_args(parser: argparse.ArgumentParser) -> None:
 
 def mount_mode(args: argparse.Namespace) -> str:
     """Effective mount mode (rw when --mount was not given)."""
-    return args.mount or "rw"
+    return getattr(args, "mount", None) or "rw"
 
 
 def check_engine_support(args: argparse.Namespace, engine: str, prog: str) -> None:
@@ -225,6 +226,10 @@ def check_engine_support(args: argparse.Namespace, engine: str, prog: str) -> No
     if getattr(args, "timeout", None) is not None and engine != "podman":
         print(f"{prog}: error: --timeout needs podman "
               f"({engine} run has no --timeout)", file=sys.stderr)
+        sys.exit(2)
+    if getattr(args, "forward_port", None) and engine != "podman":
+        print(f"{prog}: error: --forward-port needs podman "
+              f"({engine} has no pasta loopback forwarding)", file=sys.stderr)
         sys.exit(2)
 
 
@@ -655,3 +660,55 @@ def extra_mount_envs(volumes: list[tuple[Path, str]], ssh_sock: Path | None) -> 
     if ssh_sock is not None:
         envs.append(f"SSH_AUTH_SOCK={SSH_AGENT_TARGET}")
     return envs
+
+
+# --- --forward-port: more host loopback ports ------------------------------
+#
+# Under podman the container's network is pasta, and `-T PORT` forwards
+# connections to container 127.0.0.1:PORT to host 127.0.0.1:PORT (outbound
+# only: nothing on the host can reach the container through it). SearXNG's
+# port is always forwarded; --forward-port adds more, e.g. a host-side MCP
+# server. Podman splits the `pasta:` option string on commas into separate
+# pasta arguments, so a port list cannot be one comma-separated `-T` value:
+# every port gets its own `-T` (pasta accepts the option repeatedly).
+
+
+def tcp_port(value: str) -> int:
+    """argparse type for --forward-port PORT."""
+    try:
+        port = int(value, 10)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(
+            f"invalid port {value!r}: expected an integer from 1 to 65535")
+    return port
+
+
+def add_forward_port_args(parser: argparse.ArgumentParser) -> None:
+    """Register --forward-port."""
+    parser.add_argument("--forward-port", action="append", default=[], type=tcp_port,
+                        metavar="PORT",
+                        help="also forward container 127.0.0.1:PORT to host "
+                             f"127.0.0.1:PORT, like SearXNG's {SEARXNG_PORT} "
+                             "(repeatable; duplicates ignored; podman only)")
+
+
+def forwarded_ports(args: argparse.Namespace) -> list[int]:
+    """SearXNG's port, then the --forward-port ports in order, without
+    duplicates."""
+    ports = [SEARXNG_PORT]
+    for port in getattr(args, "forward_port", []):
+        if port not in ports:
+            ports.append(port)
+    return ports
+
+
+def pasta_network(args: argparse.Namespace, *pre: str) -> str:
+    """The `--network` value for podman: `pasta:` + PRE options + one
+    `-T,PORT` per forwarded port. Without --forward-port this is exactly
+    `pasta:[PRE,]-T,7331`."""
+    opts = list(pre)
+    for port in forwarded_ports(args):
+        opts += ["-T", str(port)]
+    return "pasta:" + ",".join(opts)

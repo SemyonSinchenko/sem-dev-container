@@ -37,6 +37,25 @@ class DevcCommonTest(unittest.TestCase):
                                lambda name: "/usr/bin/docker" if name == "docker" else None):
             self.assertEqual(dc.resolve_engine("auto"), "docker")
 
+    def test_pasta_network(self) -> None:
+        import argparse
+        none = argparse.Namespace()
+        self.assertEqual(dc.pasta_network(none), "pasta:-T,7331")
+        self.assertEqual(dc.pasta_network(none, "--host-lo-to-ns-lo"),
+                         "pasta:--host-lo-to-ns-lo,-T,7331")
+        extra = argparse.Namespace(forward_port=[7332, 7331, 7332, 9000])
+        self.assertEqual(dc.forwarded_ports(extra), [7331, 7332, 9000])
+        self.assertEqual(dc.pasta_network(extra),
+                         "pasta:-T,7331,-T,7332,-T,9000")
+
+    def test_tcp_port(self) -> None:
+        import argparse
+        self.assertEqual(dc.tcp_port("1"), 1)
+        self.assertEqual(dc.tcp_port("65535"), 65535)
+        for bad in ("0", "65536", "-5", "x", "7331,7332", " "):
+            with self.subTest(value=bad), self.assertRaises(argparse.ArgumentTypeError):
+                dc.tcp_port(bad)
+
     def test_resolve_engine_none_found_exits(self) -> None:
         with mock.patch.object(dc.shutil, "which", lambda name: None):
             with self.assertRaises(SystemExit):

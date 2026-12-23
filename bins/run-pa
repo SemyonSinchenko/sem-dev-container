@@ -16,6 +16,7 @@ Examples:
   run-pa --exec prime-agent --help
   run-pa --engine docker       # use docker instead of podman
   run-pa --dry-run             # print the command instead of running it
+  run-pa --forward-port 7332   # also reach host 127.0.0.1:7332 (podman)
 
 Anything after "--" (or bare positionals) is passed to the `prime-agent`
 binary.
@@ -163,6 +164,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     dc.add_account_args(p)
     dc.add_guix_args(p)
     dc.add_extra_mount_args(p)
+    dc.add_forward_port_args(p)
     p.add_argument("agent_args", nargs="*", metavar="ARG",
                    help="extra arguments forwarded to the agent binary")
     return p.parse_args(argv)
@@ -178,6 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     volumes = dc.resolve_volumes(args.volume, home, pwd, state or home / STATE_DIR,
                                  "run-pa")
     ssh_sock = dc.ssh_agent_socket(args.ssh_agent, "run-pa")
+    dc.check_engine_support(args, engine, "run-pa")
 
     ensure_mount_sources(home, pwd, state=state)
 
@@ -199,10 +202,11 @@ def main(argv: list[str] | None = None) -> int:
     for env in build_envs(sem_envs + args.env, forward_searxng=engine == "podman"):
         cmd += ["-e", env]
     # Forward only container 127.0.0.1:7331 to host 127.0.0.1:7331 for the
-    # host SearXNG service. Docker has no equivalent: publish the service port
-    # on a host-reachable address and override SEARXNG_URL instead.
+    # host SearXNG service, plus each --forward-port the same way. Docker
+    # has no equivalent: publish the service port on a host-reachable
+    # address and override SEARXNG_URL instead (--forward-port exits 2).
     if engine == "podman":
-        cmd += ["--network", "pasta:-T,7331"]
+        cmd += ["--network", dc.pasta_network(args)]
     cmd.append(args.image)
     cmd += build_container_command(args)
 

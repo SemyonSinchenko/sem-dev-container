@@ -37,6 +37,7 @@ Examples:
   run-claude --exec claude doctor  # run an arbitrary command instead of the agent
   run-claude --engine docker       # use docker instead of podman
   run-claude --dry-run             # print the command instead of running it
+  run-claude --forward-port 7332   # also reach host 127.0.0.1:7332 (podman)
 
 Multi-agent runs (README: "Roles and capability profiles"):
   --role NAME        own session state (<project>/.claude-container/roles/NAME),
@@ -231,6 +232,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     dc.add_account_args(p)
     dc.add_guix_args(p)
     dc.add_extra_mount_args(p)
+    dc.add_forward_port_args(p)
     p.add_argument("agent_args", nargs="*", metavar="ARG",
                    help="extra arguments forwarded to the container app")
     args = p.parse_args(argv)
@@ -304,10 +306,11 @@ def main(argv: list[str] | None = None) -> int:
                           forward_searxng=engine == "podman"):
         cmd += ["-e", env]
     # -T 7331 forwards only container loopback port 7331 to the same port on
-    # host loopback for SearXNG. Docker has no equivalent: publish SearXNG on
-    # a host-reachable address and override SEARXNG_URL instead.
+    # host loopback for SearXNG, plus one -T per --forward-port. Docker has
+    # no equivalent: publish SearXNG on a host-reachable address and
+    # override SEARXNG_URL instead (--forward-port exits 2 there).
     if engine == "podman":
-        cmd += ["--network", "pasta:-T,7331"]
+        cmd += ["--network", dc.pasta_network(args)]
     cmd.append(args.image)
 
     if args.acp:

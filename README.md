@@ -118,6 +118,7 @@ containers.
 | `tests/test_outbox.py` | `--outbox`: validation, creation, mount order |
 | `tests/test_identity.py` | `--label`, `--name`, `--timeout` |
 | `tests/test_extra_mounts.py` | `--volume` and `--ssh-agent`: specs, every refusal, order before the `.git` remount, env vars, socket check, `known_hosts` |
+| `tests/test_forward_ports.py` | `--forward-port`: pasta `-T` list per launcher and mode, dedup, port validation, docker refusal |
 | `tests/test_claude_entry.py` | `claude-dev-entry`: `CLAUDE.md` untouched by default, "This run" section, no stdout |
 | `tests/test_codex_entry.py` | `codex-dev-entry` and the `codex` wrapper: managed config, "This run" section identical to Claude's, mode mapping, no stdout |
 | `tests/golden/` | expected `--dry-run` output per launcher and case (normalised paths/port), plus snapshots of the default DSH environment text |
@@ -165,10 +166,12 @@ run-pi --env FOO=bar         # extra env var; KEY alone passes the host value
 run-pi --dry-run             # print the podman/docker command without running
 run-pi --volume ~/ref        # extra host path at the same path, ro (`:rw` to write)
 run-pi --ssh-agent "$SSH_AUTH_SOCK"  # host ssh-agent + known_hosts (ro)
+run-pi --forward-port 7332   # container 127.0.0.1:7332 -> host 127.0.0.1:7332 (podman)
 ```
 
 `--volume` and `--ssh-agent` work in every launcher except run-check; see
-"Extra host mounts" below.
+"Extra host mounts" below. `--forward-port` works in the same launchers; see
+"Host loopback ports" under "Web search (SearXNG)".
 
 > Script options must come before `--` or `--exec`; everything after is
 > container-side.
@@ -1106,6 +1109,35 @@ prime-agent gets the matching `searxng` skill from the host state dir
 Docker has no pasta port-forwarding equivalent: publish the SearXNG port on
 a host-reachable address in the quadlet (`PublishPort=`) and run with
 `--env SEARXNG_URL=http://<host>:7331`.
+
+### Host loopback ports: `--forward-port PORT` (repeatable)
+
+Other host services can be reached the same way as SearXNG. Every launcher
+except run-check accepts `--forward-port PORT` (an integer from 1 to 65535,
+repeatable, in every mode including `--acp`, `--shell` and `--exec`): the
+container's `127.0.0.1:PORT` is forwarded to the host's `127.0.0.1:PORT`.
+7331 is always forwarded first; the extra ports follow in the given order and
+duplicates (7331 included) are dropped.
+
+```sh
+run-claude --acp --forward-port 7332
+# --network pasta:-T,7331,-T,7332
+run-dsh --forward-port 7332 --forward-port 9000      # web mode
+# --network pasta:--host-lo-to-ns-lo,-T,7331,-T,7332,-T,9000
+```
+
+Each port gets its own `-T`: podman splits the `pasta:` option string on
+commas into separate pasta arguments, so pasta's own comma-separated port
+list (`-T 7331,7332`) cannot be written there, while repeated `-T` options
+add up. The forwarding is outbound only: the host service sees a connection
+from its own loopback, and nothing on the host can reach the container
+through it. A port nobody listens on simply refuses connections.
+
+No environment variable is set; tell the agent the URL (or configure the
+client, e.g. an MCP server entry) yourself. With docker `--forward-port` is
+an error (exit 2), like `--timeout`: docker has no equivalent, so publish the
+service on a host-reachable address instead. Without the option the command
+is unchanged.
 
 ## Notes
 
